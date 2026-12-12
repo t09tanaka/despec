@@ -27,14 +27,14 @@ target=x86_64-unknown-linux-gnu
 base="https://github.com/t09tanaka/despec/releases/download/$version"
 curl -fsSLO "$base/despec-$target.tar.gz"
 curl -fsSLO "$base/SHA256SUMS"
-grep " despec-$target.tar.gz\$" SHA256SUMS | shasum -a 256 -c -
-tar -xzf "despec-$target.tar.gz" despec
-./despec --version
+grep " despec-$target.tar.gz\$" SHA256SUMS | shasum -a 256 -c - &&
+  tar -xzf "despec-$target.tar.gz" despec &&
+  ./despec --version
 ```
 
-`shasum` ships with macOS and most Linux distributions; `sha256sum -c -`
-works the same way. The `grep` keeps the check to the one tarball you
-downloaded, so the other lines in `SHA256SUMS` do not report missing files.
+`shasum` ships with macOS and most Linux distributions. The `grep` keeps the
+check to the one tarball you downloaded, so the other lines in `SHA256SUMS` do
+not report missing files, and `shasum` fails when `grep` finds no line.
 
 In GitHub Actions, cache the binary by version and runner platform so that only
 a cache miss downloads and verifies it:
