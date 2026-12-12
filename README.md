@@ -3,6 +3,77 @@
 A standalone Rust CLI for shared design tokens and explicit source policies.
 The installed binary needs no Node, npm, Dart, or Python runtime.
 
+## Prebuilt binaries
+
+Each release on the
+[GitHub Releases page](https://github.com/t09tanaka/despec/releases) carries a
+`despec-<target>.tar.gz` per platform (containing `despec`, `LICENSE`, and
+`README.md`) and one `SHA256SUMS` file covering all of them. Releases made
+before the release workflow attached assets have none; use a later version, or
+build from source as described under Usage.
+
+| OS / architecture     | Target                      |
+|-----------------------|-----------------------------|
+| macOS, Apple silicon  | `aarch64-apple-darwin`      |
+| macOS, Intel          | `x86_64-apple-darwin`       |
+| Linux, x86_64 (glibc) | `x86_64-unknown-linux-gnu`  |
+| Linux, arm64 (glibc)  | `aarch64-unknown-linux-gnu` |
+
+Download a fixed version, verify it against `SHA256SUMS`, and unpack it:
+
+```sh
+version=v0.6.0
+target=x86_64-unknown-linux-gnu
+base="https://github.com/t09tanaka/despec/releases/download/$version"
+curl -fsSLO "$base/despec-$target.tar.gz"
+curl -fsSLO "$base/SHA256SUMS"
+grep " despec-$target.tar.gz\$" SHA256SUMS | shasum -a 256 -c -
+tar -xzf "despec-$target.tar.gz" despec
+./despec --version
+```
+
+`shasum` ships with macOS and most Linux distributions; `sha256sum -c -`
+works the same way. The `grep` keeps the check to the one tarball you
+downloaded, so the other lines in `SHA256SUMS` do not report missing files.
+
+In GitHub Actions, cache the binary by version and runner platform so that only
+a cache miss downloads and verifies it:
+
+```yaml
+- name: Cache despec
+  id: despec-cache
+  uses: actions/cache@v4
+  with:
+    path: ~/.local/despec
+    key: despec-v0.6.0-${{ runner.os }}-${{ runner.arch }}
+- name: Install despec
+  if: steps.despec-cache.outputs.cache-hit != 'true'
+  env:
+    DESPEC_VERSION: v0.6.0
+  shell: bash
+  run: |
+    set -euo pipefail
+    case "$RUNNER_OS-$RUNNER_ARCH" in
+      macOS-ARM64) target=aarch64-apple-darwin ;;
+      macOS-X64) target=x86_64-apple-darwin ;;
+      Linux-X64) target=x86_64-unknown-linux-gnu ;;
+      Linux-ARM64) target=aarch64-unknown-linux-gnu ;;
+      *) echo "No prebuilt despec for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+    esac
+    base="https://github.com/t09tanaka/despec/releases/download/$DESPEC_VERSION"
+    tmp="$(mktemp -d)"
+    curl -fsSL --retry 3 -o "$tmp/despec-$target.tar.gz" "$base/despec-$target.tar.gz"
+    curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
+    (cd "$tmp" && grep " despec-$target.tar.gz\$" SHA256SUMS | shasum -a 256 -c -)
+    mkdir -p ~/.local/despec
+    tar -xzf "$tmp/despec-$target.tar.gz" -C ~/.local/despec despec
+- run: echo "$HOME/.local/despec" >> "$GITHUB_PATH"
+- run: despec --version
+```
+
+Keep the version in the cache key and in `DESPEC_VERSION` the same, and match
+it to `required_version` in `.despec.toml`.
+
 ## Usage
 
 Build with Rust 1.92 or newer: `cargo build --release --locked`.
@@ -366,9 +437,20 @@ Tests cover legacy generated bodies, malformed input, nonwriting checks,
 source scope, and exception behavior. Legacy reference outputs are test data;
 only their first-line generation notice changes.
 
-CI tests Linux and macOS. The release workflow builds macOS arm64/x86_64 and
-Linux x86_64 binaries and checksum files as workflow artifacts on a version tag
-or manual dispatch. Publishing a release remains a separate manual action.
+CI tests Linux and macOS. The release workflow builds the four targets listed
+under Prebuilt binaries and smoke-tests `despec --version` on each target that
+runs natively on its build machine. Pushing a `vX.Y.Z` tag builds that tag,
+checks that it matches the `[package] version` in `Cargo.toml`, writes one
+`SHA256SUMS` for all tarballs, and attaches the tarballs and `SHA256SUMS` to
+the tag's GitHub Release, creating the release with generated notes if it does
+not exist yet and replacing same-named assets if it does. Bump the version in
+`Cargo.toml` before tagging; a mismatch fails the release job.
+
+A manual run (`workflow_dispatch`) with the `tag` input set to an existing tag,
+such as `v0.6.0`, builds that tag's source and attaches assets the same way,
+which also fills in releases made before this workflow existed. A manual run
+with `tag` left empty builds the selected branch and keeps the tarballs as
+workflow artifacts only, as a dry run.
 The project had no license declaration; this initial implementation adopts MIT.
 
 Before a crates.io release, inspect `cargo package --list --locked` and run
